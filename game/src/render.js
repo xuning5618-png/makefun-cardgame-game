@@ -52,6 +52,165 @@
     DUST.push({ x: (c - Math.floor(c)) * 1280, y: (d - Math.floor(d)) * 800, r: 1 + (j % 3), s: 4 + (j % 5) * 2, p: j });
   }
 
+  // Deterministic 0..1 from an integer seed, for scene scatter that must
+  // not shimmer between frames.
+  function hash01(n) { var v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); }
+
+  // Per-element card-art backdrop: layered silhouettes (sky body, far
+  // ridge, near ridge, ground detail) plus drifting element motes, so a
+  // volcano card and an icefield card never share a backdrop.
+  function drawElementScene(ctx, x, y, w, h, el, t, seed) {
+    var E = AB.ELEMENTS[el];
+    seed = seed || 7;
+    ctx.save();
+    rr(ctx, x, y, w, h, Math.min(8, w * 0.07)); ctx.clip();
+    ctx.fillStyle = grad(ctx, x, y, x, y + h, [[0, E.sky], [0.55, E.deep], [1, '#100e2c']]);
+    ctx.fillRect(x, y, w, h);
+    // Sky body per element
+    if (el === 'ember') {
+      var sun = ctx.createRadialGradient(x + w * 0.78, y + h * 0.30, 2, x + w * 0.78, y + h * 0.30, w * 0.42);
+      sun.addColorStop(0, 'rgba(255,214,150,0.95)'); sun.addColorStop(0.35, 'rgba(255,122,60,0.45)');
+      sun.addColorStop(1, 'rgba(255,122,60,0)');
+      ctx.fillStyle = sun; circle(ctx, x + w * 0.78, y + h * 0.30, w * 0.42); ctx.fill();
+    } else if (el === 'arcane') {
+      ctx.fillStyle = '#ffe9a8'; circle(ctx, x + w * 0.80, y + h * 0.24, w * 0.085); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,233,168,0.75)'; ctx.lineWidth = Math.max(1.4, w * 0.014);
+      ctx.beginPath(); ctx.ellipse(x + w * 0.80, y + h * 0.24, w * 0.17, w * 0.05, -0.35, 0, Math.PI * 2); ctx.stroke();
+      for (var st = 0; st < 16; st++) {
+        ctx.globalAlpha = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2.4 + st * 1.7 + seed));
+        ctx.fillStyle = '#fff3cf';
+        circle(ctx, x + hash01(seed + st * 3) * w, y + hash01(seed + st * 7) * h * 0.62, Math.max(0.8, w * 0.008)); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = el === 'frost' ? 'rgba(234,249,255,0.92)' : 'rgba(253,243,208,0.85)';
+      circle(ctx, x + w * 0.82, y + h * 0.20, w * 0.075); ctx.fill();
+      ctx.fillStyle = E.sky;
+      if (el === 'storm') circle(ctx, x + w * 0.86, y + h * 0.17, w * 0.07), ctx.fill();
+    }
+    // Far ridge
+    ctx.fillStyle = 'rgba(10,8,32,0.42)';
+    ctx.beginPath(); ctx.moveTo(x, y + h);
+    for (var i = 0; i <= 4; i++) {
+      ctx.lineTo(x + w * i / 4, y + h * (0.52 + hash01(seed + i * 13) * 0.22));
+    }
+    ctx.lineTo(x + w, y + h); ctx.closePath(); ctx.fill();
+    // Signature silhouette per element
+    ctx.fillStyle = 'rgba(8,6,26,0.72)';
+    if (el === 'ember') { // volcano cone + lava seam
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.02, y + h); ctx.lineTo(x + w * 0.30, y + h * 0.30);
+      ctx.lineTo(x + w * 0.40, y + h * 0.30); ctx.lineTo(x + w * 0.72, y + h);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#ff7a3c'; ctx.lineWidth = Math.max(1.6, w * 0.02); ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.35, y + h * 0.32);
+      ctx.quadraticCurveTo(x + w * 0.40, y + h * 0.58, x + w * 0.34, y + h * 0.86);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,179,122,0.9)';
+      ctx.beginPath(); ctx.ellipse(x + w * 0.35, y + h * 0.30, w * 0.055, h * 0.022, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (el === 'frost') { // ice spires
+      [0.10, 0.30, 0.68, 0.88].forEach(function (fx, idx) {
+        var peakH = h * (0.42 + hash01(seed + idx * 5) * 0.30), bw = w * 0.16;
+        ctx.beginPath();
+        ctx.moveTo(x + w * fx - bw / 2, y + h); ctx.lineTo(x + w * fx, y + h - peakH);
+        ctx.lineTo(x + w * fx + bw / 2, y + h); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(216,244,255,0.85)';
+        ctx.beginPath();
+        ctx.moveTo(x + w * fx - bw * 0.16, y + h - peakH * 0.78); ctx.lineTo(x + w * fx, y + h - peakH);
+        ctx.lineTo(x + w * fx + bw * 0.16, y + h - peakH * 0.78); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(8,6,26,0.72)';
+      });
+    } else if (el === 'storm') { // cloud bank + frozen lightning
+      ctx.fillStyle = 'rgba(16,10,40,0.85)';
+      for (var ci = 0; ci < 5; ci++) {
+        ctx.beginPath();
+        ctx.ellipse(x + w * (0.08 + ci * 0.21), y + h * (0.10 + (ci % 2) * 0.05), w * 0.16, h * 0.11, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.55 + 0.45 * Math.max(0, Math.sin(t * 1.8 + seed));
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath();
+      var bx = x + w * 0.24, by = y + h * 0.18;
+      ctx.moveTo(bx, by); ctx.lineTo(bx - w * 0.07, by + h * 0.30); ctx.lineTo(bx - w * 0.01, by + h * 0.30);
+      ctx.lineTo(bx - w * 0.06, by + h * 0.56); ctx.lineTo(bx + w * 0.07, by + h * 0.24);
+      ctx.lineTo(bx + w * 0.01, by + h * 0.24); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+    } else if (el === 'verdant') { // canopy + trunks
+      [0.12, 0.86].forEach(function (fx) {
+        ctx.fillRect(x + w * fx - w * 0.018, y + h * 0.42, w * 0.036, h * 0.58);
+        for (var li = 0; li < 4; li++) {
+          ctx.beginPath();
+          ctx.ellipse(x + w * fx + (hash01(seed + li * 9 + fx * 100) - 0.5) * w * 0.20,
+            y + h * (0.20 + li * 0.10), w * 0.15, h * 0.13, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+    } else { // arcane: standing stones + rune ring
+      [0.14, 0.84].forEach(function (fx, idx) {
+        ctx.save(); ctx.translate(x + w * fx, y + h * 0.98); ctx.rotate(idx ? 0.10 : -0.08);
+        ctx.fillRect(-w * 0.035, -h * 0.46, w * 0.07, h * 0.46); ctx.restore();
+      });
+      ctx.strokeStyle = 'rgba(242,193,78,0.55)'; ctx.lineWidth = Math.max(1.2, w * 0.012);
+      ctx.beginPath(); ctx.ellipse(x + w / 2, y + h * 0.92, w * 0.34, h * 0.075, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    // Ground band
+    ctx.fillStyle = 'rgba(6,5,20,0.55)';
+    ctx.beginPath(); ctx.ellipse(x + w / 2, y + h * 1.04, w * 0.72, h * 0.20, 0, 0, Math.PI * 2); ctx.fill();
+    // Drifting motes: embers rise, snow/rain fall, fireflies wander
+    for (var m = 0; m < 14; m++) {
+      var mx = x + hash01(seed + m * 17) * w, ph = hash01(seed + m * 29);
+      var my, mr = Math.max(0.9, w * (0.007 + (m % 3) * 0.003));
+      ctx.fillStyle = E.soft;
+      if (el === 'ember' || el === 'arcane') {
+        my = y + h - ((ph + t * 0.07) % 1) * h;
+        ctx.globalAlpha = 0.35 + 0.5 * (0.5 + 0.5 * Math.sin(t * 3 + m * 2));
+        circle(ctx, mx + Math.sin(t * 1.6 + m) * w * 0.02, my, mr); ctx.fill();
+      } else if (el === 'storm') {
+        my = y + ((ph + t * 0.55) % 1) * h;
+        ctx.globalAlpha = 0.4; ctx.strokeStyle = E.soft; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx - w * 0.02, my + h * 0.07); ctx.stroke();
+      } else {
+        my = y + ((ph + t * (el === 'frost' ? 0.10 : 0.03)) % 1) * h;
+        ctx.globalAlpha = el === 'frost' ? 0.8 : 0.35 + 0.5 * (0.5 + 0.5 * Math.sin(t * 2.6 + m * 1.9));
+        circle(ctx, mx + Math.sin(t * (el === 'frost' ? 1.2 : 0.9) + m * 1.4) * w * 0.03, my, mr); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  // Rising element-coloured motes + halo rings for the title screen.
+  function drawTitleAura(ctx, t) {
+    var els = ['ember', 'frost', 'storm', 'verdant', 'arcane'];
+    for (var i = 0; i < 46; i++) {
+      var el = els[i % els.length], E = AB.ELEMENTS[el];
+      var x = hash01(i * 31 + 5) * 1280 + Math.sin(t * 0.7 + i * 1.3) * 26;
+      var y = 820 - ((hash01(i * 47 + 9) + t * (0.018 + (i % 4) * 0.006)) % 1) * 840;
+      var r = 1.4 + (i % 4) * 0.9;
+      ctx.save();
+      ctx.globalAlpha = 0.30 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.2 + i * 1.7));
+      ctx.shadowColor = E.main; ctx.shadowBlur = 12;
+      ctx.fillStyle = E.glow;
+      circle(ctx, x, y, r); ctx.fill();
+      ctx.restore();
+    }
+    // Slow halo rings behind the showcase cards
+    [0, 1, 2].forEach(function (i) {
+      var cx = 640 + (i - 1) * 300, cy = 338;
+      var E2 = AB.ELEMENTS[['frost', 'ember', 'arcane'][i]];
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.strokeStyle = E2.main; ctx.globalAlpha = 0.34 + 0.14 * Math.sin(t * 1.8 + i * 2);
+      ctx.lineWidth = 2.4; ctx.setLineDash([14, 10]); ctx.lineDashOffset = -t * 26 * (i % 2 ? -1 : 1);
+      circle(ctx, 0, 0, 152 + 7 * Math.sin(t * 1.5 + i)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.16;
+      circle(ctx, 0, 0, 128); ctx.stroke();
+      ctx.restore();
+    });
+  }
+
   function drawBackground(ctx, t, battle) {
     ctx.fillStyle = grad(ctx, 0, 0, 0, 800, [[0, '#171233'], [0.45, '#1d1750'], [0.75, '#12102e'], [1, '#0a0c20']]);
     ctx.fillRect(0, 0, 1280, 800);
@@ -142,8 +301,12 @@
   };
 
   // An elemental spirit: glowing body, feature set per art key.
-  function drawSpirit(ctx, cx, cy, size, art, el, t) {
+  // rarity adds regalia: rare = shoulder guards + weapon, epic = cape,
+  // rotating rune ring and a brighter core, so power reads instantly.
+  function drawSpirit(ctx, cx, cy, size, art, el, t, rarity) {
     var E = AB.ELEMENTS[el], f = FEATURES[art] || {};
+    var regal = rarity === 'rare' || rarity === 'epic';
+    var epic = rarity === 'epic';
     var bob = Math.sin(t * 2.2 + cx * 0.01) * size * 0.03;
     cy += bob;
     var s = size;
@@ -152,6 +315,27 @@
     var aura = ctx.createRadialGradient(cx, cy, s * 0.1, cx, cy, s * 0.95);
     aura.addColorStop(0, E.glow + 'aa'); aura.addColorStop(0.55, E.main + '44'); aura.addColorStop(1, E.main + '00');
     ctx.fillStyle = aura; circle(ctx, cx, cy, s * 0.95); ctx.fill();
+    if (epic) { // rotating rune ring + cape
+      ctx.save();
+      ctx.strokeStyle = '#ffe9a8'; ctx.globalAlpha = 0.75; ctx.lineWidth = Math.max(1.4, s * 0.028);
+      ctx.setLineDash([s * 0.13, s * 0.09]); ctx.lineDashOffset = -t * s * 0.35;
+      circle(ctx, cx, cy, s * 0.86); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = E.deep; ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.30, cy - s * 0.34);
+      ctx.quadraticCurveTo(cx - s * 0.78, cy + s * 0.10, cx - s * 0.62, cy + s * 0.78);
+      ctx.quadraticCurveTo(cx, cy + s * 0.52, cx + s * 0.62, cy + s * 0.78);
+      ctx.quadraticCurveTo(cx + s * 0.78, cy + s * 0.10, cx + s * 0.30, cy - s * 0.34);
+      ctx.quadraticCurveTo(cx, cy - s * 0.10, cx - s * 0.30, cy - s * 0.34);
+      ctx.fill();
+      ctx.strokeStyle = E.main; ctx.lineWidth = Math.max(1.2, s * 0.03); ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.62, cy + s * 0.78);
+      ctx.quadraticCurveTo(cx, cy + s * 0.52, cx + s * 0.62, cy + s * 0.78);
+      ctx.stroke();
+      ctx.restore();
+    }
     // Wings behind body
     if (f.wings) {
       [-1, 1].forEach(function (dir) {
@@ -214,6 +398,68 @@
     var core = ctx.createRadialGradient(cx, cy + s * 0.16, 1, cx, cy + s * 0.16, s * 0.24);
     core.addColorStop(0, 'rgba(255,255,255,0.95)'); core.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = core; circle(ctx, cx, cy + s * 0.16, s * 0.24); ctx.fill();
+    // Element emblem on the chest
+    text(ctx, E.icon, cx, cy + s * 0.17, s * 0.30, E.deep);
+    // Little arms (raised when regal, as if mid-cast)
+    ctx.strokeStyle = E.main; ctx.lineWidth = s * 0.11; ctx.lineCap = 'round';
+    [-1, 1].forEach(function (dir) {
+      var lift = regal && dir > 0 ? -0.30 : 0.16;
+      ctx.beginPath();
+      ctx.moveTo(cx + dir * s * 0.36, cy + s * 0.10);
+      ctx.quadraticCurveTo(cx + dir * s * 0.56, cy + s * (0.10 + lift * 0.4), cx + dir * s * 0.60, cy + s * lift);
+      ctx.stroke();
+      ctx.fillStyle = E.soft;
+      circle(ctx, cx + dir * s * 0.60, cy + s * lift, s * 0.085); ctx.fill();
+    });
+    if (regal) { // shoulder guards with a rarity gem
+      [-1, 1].forEach(function (dir) {
+        ctx.fillStyle = grad(ctx, cx + dir * s * 0.38, cy - s * 0.16, cx + dir * s * 0.38, cy + s * 0.16, [[0, '#e6eef6'], [0.5, '#8fa5ba'], [1, '#46586c']]);
+        ctx.beginPath();
+        ctx.ellipse(cx + dir * s * 0.42, cy + s * 0.02, s * 0.15, s * 0.105, dir * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = Math.max(1, s * 0.02); ctx.stroke();
+        ctx.fillStyle = epic ? '#edb8ff' : '#a8d4ff';
+        circle(ctx, cx + dir * s * 0.44, cy - s * 0.01, s * 0.042); ctx.fill();
+      });
+    }
+    // Weapon in the raised hand, by art key
+    var WEAPON = { knight: 'sword', sentinel: 'sword', runegolem: 'sword', adept: 'staff', oracle: 'staff', elder: 'staff', djinn: 'scimitar', imp: 'trident' };
+    var weapon = WEAPON[art];
+    if (weapon && regal) {
+      var hx = cx + s * 0.60, hy = cy - s * 0.30;
+      ctx.save(); ctx.translate(hx, hy); ctx.rotate(-0.5);
+      if (weapon === 'staff') {
+        ctx.strokeStyle = '#7a5230'; ctx.lineWidth = s * 0.055; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, s * 0.42); ctx.lineTo(0, -s * 0.52); ctx.stroke();
+        var orb = ctx.createRadialGradient(0, -s * 0.62, 1, 0, -s * 0.62, s * 0.17);
+        orb.addColorStop(0, '#ffffff'); orb.addColorStop(0.45, E.glow); orb.addColorStop(1, E.main);
+        ctx.shadowColor = E.main; ctx.shadowBlur = s * 0.22;
+        ctx.fillStyle = orb; circle(ctx, 0, -s * 0.62, s * 0.15); ctx.fill();
+      } else if (weapon === 'trident') {
+        ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = s * 0.045; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, s * 0.40); ctx.lineTo(0, -s * 0.44);
+        [-0.11, 0, 0.11].forEach(function (off) {
+          ctx.moveTo(off * s, -s * 0.44); ctx.lineTo(off * s, -s * 0.66);
+        });
+        ctx.moveTo(-s * 0.11, -s * 0.44); ctx.lineTo(s * 0.11, -s * 0.44);
+        ctx.stroke();
+      } else { // sword / scimitar
+        ctx.fillStyle = grad(ctx, 0, -s * 0.78, 0, 0, [[0, '#ffffff'], [0.55, '#cfe0ee'], [1, '#7d94ac']]);
+        ctx.beginPath();
+        if (weapon === 'scimitar') {
+          ctx.moveTo(-s * 0.045, 0);
+          ctx.quadraticCurveTo(s * 0.16, -s * 0.44, s * 0.05, -s * 0.80);
+          ctx.quadraticCurveTo(-s * 0.02, -s * 0.42, s * 0.045, 0);
+        } else {
+          ctx.moveTo(-s * 0.05, 0); ctx.lineTo(0, -s * 0.82); ctx.lineTo(s * 0.05, 0);
+        }
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#f2c14e';
+        rr(ctx, -s * 0.15, -s * 0.035, s * 0.30, s * 0.07, s * 0.03); ctx.fill();
+        ctx.fillStyle = '#5a3a1a'; rr(ctx, -s * 0.035, s * 0.03, s * 0.07, s * 0.20, s * 0.03); ctx.fill();
+      }
+      ctx.restore();
+    }
     if (f.cracks || f.runes) {
       ctx.strokeStyle = f.runes ? '#ffe9a8' : E.deep; ctx.lineWidth = Math.max(1.2, s * 0.03);
       ctx.beginPath();
@@ -543,29 +789,43 @@
     } else {
       ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 4;
     }
-    ctx.fillStyle = grad(ctx, x, y, x, y + h, [[0, R.frame], [0.5, '#2a2450'], [1, R.frame]]);
+    // Brushed-metal frame: bright trim, mid tone, dark shade, trim again
+    // on the diagonal so light seems to rake across it.
+    ctx.fillStyle = grad(ctx, x, y, x + w, y + h,
+      [[0, R.trim], [0.22, R.frame], [0.52, R.shade], [0.78, R.frame], [1, R.trim]]);
     rr(ctx, x, y, w, h, 12 * u); ctx.fill();
     ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.1 * u;
+    rr(ctx, x + 1.2 * u, y + 1.2 * u, w - 2.4 * u, h - 2.4 * u, 11 * u); ctx.stroke();
     ctx.fillStyle = grad(ctx, x, y, x + w, y + h, [[0, E.deep], [0.55, '#1d1a3d'], [1, E.deep]]);
     rr(ctx, x + 4 * u, y + 4 * u, w - 8 * u, h - 8 * u, 9 * u); ctx.fill();
-    // Art window
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1 * u;
+    rr(ctx, x + 4 * u, y + 4 * u, w - 8 * u, h - 8 * u, 9 * u); ctx.stroke();
+    // Corner rivets
+    [[11, 11], [w / u - 11, 11], [11, h / u - 11], [w / u - 11, h / u - 11]].forEach(function (p) {
+      var rg = ctx.createRadialGradient(x + (p[0] - 1) * u, y + (p[1] - 1) * u, 0.5, x + p[0] * u, y + p[1] * u, 3.4 * u);
+      rg.addColorStop(0, '#ffffff'); rg.addColorStop(0.5, R.trim); rg.addColorStop(1, R.shade);
+      ctx.fillStyle = rg; circle(ctx, x + p[0] * u, y + p[1] * u, 3.2 * u); ctx.fill();
+    });
+    // Art window over the element's own landscape
     var ax = x + 9 * u, ay = y + 26 * u, aw = w - 18 * u, ah = h * 0.40;
+    var seed = 0;
+    for (var si = 0; si < card.id.length; si++) seed += card.id.charCodeAt(si) * (si + 3);
     ctx.save();
     rr(ctx, ax, ay, aw, ah, 7 * u); ctx.clip();
-    ctx.fillStyle = grad(ctx, ax, ay, ax, ay + ah, [[0, '#2b2566'], [0.6, E.deep], [1, '#141233']]);
-    ctx.fillRect(ax, ay, aw, ah);
-    ctx.fillStyle = 'rgba(253,243,208,0.9)';
-    circle(ctx, ax + aw * 0.82, ay + ah * 0.20, 9 * u); ctx.fill();
-    ctx.fillStyle = 'rgba(10,8,32,0.55)';
-    ctx.beginPath();
-    ctx.moveTo(ax, ay + ah); ctx.lineTo(ax + aw * 0.28, ay + ah * 0.55);
-    ctx.lineTo(ax + aw * 0.52, ay + ah * 0.82); ctx.lineTo(ax + aw * 0.74, ay + ah * 0.48);
-    ctx.lineTo(ax + aw, ay + ah); ctx.closePath(); ctx.fill();
-    if (card.type === 'creature') drawSpirit(ctx, x + w / 2, ay + ah * 0.54, ah * 0.52, card.art, card.el, t);
+    drawElementScene(ctx, ax, ay, aw, ah, card.el, t, seed);
+    if (card.type === 'creature') drawSpirit(ctx, x + w / 2, ay + ah * 0.54, ah * 0.52, card.art, card.el, t, card.rarity);
     else drawSpellArt(ctx, x + w / 2, ay + ah * 0.52, ah * 0.52, card.art, card.el, t);
+    // Glass sheen across the art
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.beginPath();
+    ctx.moveTo(ax, ay + ah); ctx.lineTo(ax + aw * 0.42, ay); ctx.lineTo(ax + aw * 0.66, ay);
+    ctx.lineTo(ax + aw * 0.24, ay + ah); ctx.closePath(); ctx.fill();
     ctx.restore();
     ctx.strokeStyle = E.main; ctx.lineWidth = 1.6 * u;
     rr(ctx, ax, ay, aw, ah, 7 * u); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 0.8 * u;
+    rr(ctx, ax + 1.6 * u, ay + 1.6 * u, aw - 3.2 * u, ah - 3.2 * u, 6 * u); ctx.stroke();
     // Name plate
     ctx.fillStyle = 'rgba(12,10,34,0.88)';
     rr(ctx, x + 22 * u, y + 5 * u, w - 28 * u, 19 * u, 6 * u); ctx.fill();
@@ -595,13 +855,16 @@
     ctx.fillStyle = '#2c2440';
     ctx.font = '600 ' + 11 * u + 'px ' + SANS;
     var lines = card.text ? wrap(ctx, card.text, w - 30 * u) : [];
+    // Long rules shrink so three lines clear the stat gems
+    var ruleSize = lines.length >= 3 ? 10 * u : 11 * u;
+    var ruleLead = lines.length >= 3 ? 12 * u : 13.5 * u;
     lines.slice(0, 4).forEach(function (line, idx) {
-      text(ctx, line, x + w / 2, ty + 13 * u + idx * 13.5 * u, 11 * u, '#2c2440', 'center', SANS, '600');
+      text(ctx, line, x + w / 2, ty + 12 * u + idx * ruleLead, ruleSize, '#2c2440', 'center', SANS, '600');
     });
     if (card.flavor && h > 150) {
       ctx.font = 'italic ' + 9 * u + 'px ' + SERIF;
       var fl = wrap(ctx, '“' + card.flavor + '”', w - 34 * u).slice(0, 2);
-      var rulesBottom = ty + 13 * u + Math.max(0, lines.length - 1) * 13.5 * u + 8 * u;
+      var rulesBottom = ty + 12 * u + Math.max(0, lines.length - 1) * ruleLead + 8 * u;
       var flavorTop = ty + th - fl.length * 11 * u - 4 * u;
       if (flavorTop > rulesBottom) {
         fl.forEach(function (line, idx) {
@@ -614,6 +877,18 @@
     if (card.type === 'creature') {
       gem(ctx, x + 15 * u, y + h - 15 * u, 14 * u, '#f2a03c', '#8f4d12', String(card.atk), 17 * u);
       gem(ctx, x + w - 15 * u, y + h - 15 * u, 14 * u, '#e2483d', '#7d1a14', String(card.hp), 17 * u);
+    }
+    // Rarity light: a slow sheen sweep on rare/epic, plus pips by the gem
+    if (R.sheen > 0) {
+      ctx.save();
+      rr(ctx, x, y, w, h, 12 * u); ctx.clip();
+      var sweep = ((t * 0.22 + (seed % 10) / 10) % 1.6) - 0.3;
+      var sg = ctx.createLinearGradient(x + w * (sweep - 0.18), y, x + w * (sweep + 0.18), y + h * 0.4);
+      sg.addColorStop(0, 'rgba(255,255,255,0)');
+      sg.addColorStop(0.5, 'rgba(255,255,255,' + (0.16 * R.sheen) + ')');
+      sg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sg; ctx.fillRect(x, y, w, h);
+      ctx.restore();
     }
     if (opts.dim) {
       ctx.fillStyle = 'rgba(8,8,24,0.55)';
@@ -662,12 +937,51 @@
     ctx.strokeStyle = opts.targetable ? '#ff8a8a' : (opts.ready ? '#8fe388' : E.main);
     ctx.lineWidth = opts.targetable || opts.selected ? 3 : 2;
     rr(ctx, x, y, w, h, 11); ctx.stroke();
-    // Art
+    // Taunt reads as a shield: gold shield outline hugging the token
+    if (c.kw.taunt) {
+      ctx.save();
+      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+      ctx.shadowColor = 'rgba(255,209,102,0.8)'; ctx.shadowBlur = 8 + 4 * Math.sin(t * 4);
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y - 7);
+      ctx.lineTo(x + w + 6, y + 12);
+      ctx.lineTo(x + w + 6, y + h * 0.58);
+      ctx.quadraticCurveTo(x + w + 6, y + h + 4, x + w / 2, y + h + 13);
+      ctx.quadraticCurveTo(x - 6, y + h + 4, x - 6, y + h * 0.58);
+      ctx.lineTo(x - 6, y + 12);
+      ctx.closePath(); ctx.stroke();
+      ctx.restore();
+    }
+    // Ready to attack: breathing green ring + sword pip
+    if (opts.ready) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(95,208,106,' + (0.55 + 0.4 * Math.sin(t * 4.5)) + ')';
+      ctx.lineWidth = 2.6;
+      rr(ctx, x - 5 - 2 * Math.sin(t * 4.5), y - 5 - 2 * Math.sin(t * 4.5),
+        w + 10 + 4 * Math.sin(t * 4.5), h + 10 + 4 * Math.sin(t * 4.5), 14); ctx.stroke();
+      ctx.restore();
+    }
+    // Legal-target corner brackets
+    if (opts.targetable || opts.selected) {
+      ctx.save();
+      ctx.strokeStyle = opts.targetable ? '#ff5d5d' : '#ffd166';
+      ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+      var bl = 16, bo = 7 + 2.5 * Math.sin(t * 7);
+      [[x - bo, y - bo, 1, 1], [x + w + bo, y - bo, -1, 1], [x - bo, y + h + bo, 1, -1], [x + w + bo, y + h + bo, -1, -1]]
+        .forEach(function (cn) {
+          ctx.beginPath();
+          ctx.moveTo(cn[0] + cn[2] * bl, cn[1]); ctx.lineTo(cn[0], cn[1]); ctx.lineTo(cn[0], cn[1] + cn[3] * bl);
+          ctx.stroke();
+        });
+      ctx.restore();
+    }
+    // Art over the element landscape
+    var cSeed = 0;
+    for (var csi = 0; csi < card.id.length; csi++) cSeed += card.id.charCodeAt(csi) * (csi + 3);
     ctx.save();
     rr(ctx, x + 5, y + 5, w - 10, h - 34, 8); ctx.clip();
-    ctx.fillStyle = grad(ctx, x, y, x, y + h, [[0, '#2b2566'], [1, E.deep]]);
-    ctx.fillRect(x + 5, y + 5, w - 10, h - 34);
-    drawSpirit(ctx, x + w / 2, y + (h - 34) * 0.56, (h - 34) * 0.44, card.art, card.el, t);
+    drawElementScene(ctx, x + 5, y + 5, w - 10, h - 34, card.el, t, cSeed);
+    drawSpirit(ctx, x + w / 2, y + (h - 34) * 0.56, (h - 34) * 0.44, card.art, card.el, t, card.rarity);
     ctx.restore();
     var cNameSize = 11.5;
     ctx.font = '700 ' + cNameSize + 'px ' + SERIF;
@@ -676,31 +990,67 @@
       ctx.font = '700 ' + cNameSize + 'px ' + SERIF;
     }
     text(ctx, card.name, x + w / 2, y + h - 20, cNameSize, '#fff6e0', 'center', SERIF, '700');
-    // Keyword pips
+    // Keyword pips (right edge)
     var pips = [];
-    if (c.kw.taunt) pips.push(['🛡', '#ffd166']);
     if (c.kw.venom) pips.push(['☠', '#8fe388']);
     if (c.kw.charge) pips.push(['⚡', '#ffe9a8']);
-    if (c.kw.regen) pips.push(['✚', '#8fe388']);
+    if (c.kw.regen) pips.push(['✚2', '#8fe388']);
     pips.forEach(function (p, idx) {
-      text(ctx, p[0], x + w - 13, y + 15 + idx * 19, 14, p[1]);
+      ctx.fillStyle = 'rgba(10,8,32,0.72)';
+      circle(ctx, x + w - 14, y + 16 + idx * 21, 10); ctx.fill();
+      text(ctx, p[0], x + w - 14, y + 17 + idx * 21, p[0].length > 1 ? 10.5 : 13, p[1], 'center', SANS, '800');
     });
+    if (c.kw.taunt) { // label pill so the shield outline is unambiguous
+      ctx.fillStyle = 'rgba(58,39,3,0.88)';
+      rr(ctx, x + w / 2 - 31, y + 5, 62, 19, 9); ctx.fill();
+      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 1.4; ctx.stroke();
+      text(ctx, '🛡 TAUNT', x + w / 2, y + 15, 11, '#ffd166', 'center', SANS, '800');
+    }
     if (c.shieldUp) {
       ctx.strokeStyle = 'rgba(168,230,255,0.9)'; ctx.lineWidth = 2.4;
       ctx.setLineDash([6, 5]); ctx.lineDashOffset = -t * 22;
       rr(ctx, x - 4, y - 4, w + 8, h + 8, 14); ctx.stroke();
       ctx.setLineDash([]);
     }
-    if (c.frozen > 0) {
-      ctx.fillStyle = 'rgba(140,220,255,0.38)';
+    // Status badges with remaining amount (left edge, stacked)
+    var badges = [];
+    if (c.frozen > 0) badges.push(['❄ ' + c.frozen, '#144a73', '#d8f4ff']);
+    if (c.poison > 0) badges.push(['☠ ' + c.poison, '#1d5c2e', '#dcffd6']);
+    if (c.hexed > 0) badges.push(['▼ ' + c.hexed, '#3d2370', '#f0e2ff']);
+    if (c.shieldUp) badges.push(['⬡ Aegis', '#144a73', '#d8f4ff']);
+    badges.forEach(function (b, idx) {
+      var bw2 = b[0].length > 4 ? 52 : 38;
+      ctx.fillStyle = b[1];
+      rr(ctx, x + 4, y + 28 + idx * 22, bw2, 19, 9); ctx.fill();
+      ctx.strokeStyle = b[2]; ctx.lineWidth = 1.2; ctx.stroke();
+      text(ctx, b[0], x + 4 + bw2 / 2, y + 38 + idx * 22, 11.5, b[2], 'center', SANS, '800');
+    });
+    if (c.frozen > 0) { // ice shell: faceted translucent block over the art
+      ctx.fillStyle = 'rgba(140,220,255,0.34)';
       rr(ctx, x, y, w, h, 11); ctx.fill();
-      ctx.strokeStyle = 'rgba(220,248,255,0.9)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(234,249,255,0.95)'; ctx.lineWidth = 2.2;
       rr(ctx, x + 3, y + 3, w - 6, h - 6, 9); ctx.stroke();
-      text(ctx, '❄ FROZEN', x + w / 2, y + 16, 12, '#eaf9ff', 'center', SANS, '800');
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(x + 8, y + h * 0.30); ctx.lineTo(x + w * 0.42, y + 10); ctx.lineTo(x + w * 0.62, y + h * 0.38);
+      ctx.lineTo(x + w - 10, y + h * 0.22);
+      ctx.moveTo(x + w * 0.42, y + 10); ctx.lineTo(x + w * 0.36, y + h * 0.62);
+      ctx.moveTo(x + w * 0.62, y + h * 0.38); ctx.lineTo(x + w * 0.78, y + h * 0.72);
+      ctx.stroke();
+      // Icicles along the top edge
+      ctx.fillStyle = 'rgba(216,244,255,0.9)';
+      for (var ici = 0; ici < 5; ici++) {
+        var ix = x + 12 + ici * (w - 24) / 4;
+        ctx.beginPath();
+        ctx.moveTo(ix - 5, y + 2); ctx.lineTo(ix + 5, y + 2); ctx.lineTo(ix, y + 13 + (ici % 2) * 7);
+        ctx.closePath(); ctx.fill();
+      }
+      text(ctx, '❄ FROZEN ' + c.frozen, x + w / 2, y + h - 36, 12, '#eaf9ff', 'center', SANS, '800');
     }
-    if (c.sick && !c.frozen) text(ctx, '💤', x + 15, y + 16, 15, '#cdbfff');
-    if (c.poison > 0) {
-      gem(ctx, x + 15, y + 38, 11, '#5fd06a', '#1d5c2e', '☠' + c.poison, 10);
+    if (c.sick && !c.frozen) {
+      ctx.fillStyle = 'rgba(10,8,32,0.72)';
+      circle(ctx, x + 15, y + 16, 11); ctx.fill();
+      text(ctx, '💤', x + 15, y + 17, 13, '#cdbfff');
     }
     if (opts.flash > 0) {
       ctx.fillStyle = 'rgba(255,80,60,' + (opts.flash * 0.55) + ')';
@@ -723,10 +1073,17 @@
     ctx.fillStyle = grad(ctx, x - r, y - r, x + r, y + r, [[0, '#f2c14e'], [0.5, '#8a6420'], [1, '#f2c14e']]);
     circle(ctx, x, y, r); ctx.fill();
     ctx.shadowBlur = 0;
+    if (opts.targetable) { // rotating dashed lock-on ring
+      ctx.save();
+      ctx.strokeStyle = '#ff5d5d'; ctx.lineWidth = 3;
+      ctx.setLineDash([12, 8]); ctx.lineDashOffset = -t * 34;
+      circle(ctx, x, y, r + 9 + 2 * Math.sin(t * 7)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
     ctx.save();
     circle(ctx, x, y, r - 5); ctx.clip();
-    ctx.fillStyle = grad(ctx, x, y - r, x, y + r, [[0, '#2b2566'], [0.6, E.deep], [1, '#100e2c']]);
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    drawElementScene(ctx, x - r, y - r, r * 2, r * 2, def.els[0], t, 41);
     // Cloak
     ctx.fillStyle = E.deep;
     ctx.beginPath();
@@ -818,6 +1175,7 @@
     rr: rr, circle: circle, grad: grad, text: text, wrap: wrap,
     SERIF: SERIF, SANS: SANS,
     drawBackground: drawBackground, drawSpirit: drawSpirit,
+    drawElementScene: drawElementScene, drawTitleAura: drawTitleAura,
     drawSpellArt: drawSpellArt, drawCard: drawCard, drawCardBack: drawCardBack,
     drawCreature: drawCreature, drawHero: drawHero, drawButton: drawButton,
     drawPanel: drawPanel, gem: gem, drawEnergy: drawEnergy

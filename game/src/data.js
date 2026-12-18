@@ -6,18 +6,32 @@
   'use strict';
   var AB = window.AB || (window.AB = {});
 
+  // icon/scene/sky drive the chain meter, card-art backdrop and the
+  // shape of impact particles, so an element reads at a glance.
   AB.ELEMENTS = {
-    ember:   { name: 'Ember',   main: '#ff7a3c', deep: '#8f2d12', glow: '#ffb37a', soft: '#ffd9b8' },
-    frost:   { name: 'Frost',   main: '#4fc3e8', deep: '#144a73', glow: '#a8e6ff', soft: '#d8f4ff' },
-    storm:   { name: 'Storm',   main: '#b78cff', deep: '#3d2370', glow: '#e3c8ff', soft: '#f0e2ff' },
-    verdant: { name: 'Verdant', main: '#5fd06a', deep: '#1d5c2e', glow: '#b5f0ae', soft: '#dcffd6' },
-    arcane:  { name: 'Arcane',  main: '#f2c14e', deep: '#7a5210', glow: '#ffe9a8', soft: '#fff3cf' }
+    ember:   { name: 'Ember',   icon: '🔥', scene: 'volcano', sky: '#3d1408', main: '#ff7a3c', deep: '#8f2d12', glow: '#ffb37a', soft: '#ffd9b8' },
+    frost:   { name: 'Frost',   icon: '❄',  scene: 'icefield', sky: '#0d2c4a', main: '#4fc3e8', deep: '#144a73', glow: '#a8e6ff', soft: '#d8f4ff' },
+    storm:   { name: 'Storm',   icon: '⚡', scene: 'tempest',  sky: '#241145', main: '#b78cff', deep: '#3d2370', glow: '#e3c8ff', soft: '#f0e2ff' },
+    verdant: { name: 'Verdant', icon: '🌿', scene: 'grove',    sky: '#0e3319', main: '#5fd06a', deep: '#1d5c2e', glow: '#b5f0ae', soft: '#dcffd6' },
+    arcane:  { name: 'Arcane',  icon: '✦',  scene: 'starfield', sky: '#2e2008', main: '#f2c14e', deep: '#7a5210', glow: '#ffe9a8', soft: '#fff3cf' }
   };
 
+  // trim = bright metal edge, shade = dark metal edge; sheen/epic auras
+  // scale with rarity so frame quality is visible across the table.
   AB.RARITY = {
-    common: { name: 'Common', frame: '#9fb4c8', gem: '#cfe0ee' },
-    rare:   { name: 'Rare',   frame: '#4f9be0', gem: '#a8d4ff' },
-    epic:   { name: 'Epic',   frame: '#c05fe0', gem: '#edb8ff' }
+    common: { name: 'Common', frame: '#9fb4c8', gem: '#cfe0ee', trim: '#e6eef6', shade: '#4c5d70', sheen: 0 },
+    rare:   { name: 'Rare',   frame: '#4f9be0', gem: '#a8d4ff', trim: '#d6ecff', shade: '#1d4d7d', sheen: 0.35 },
+    epic:   { name: 'Epic',   frame: '#c05fe0', gem: '#edb8ff', trim: '#ffe9a8', shade: '#5e2478', sheen: 0.8 }
+  };
+
+  // Status badge vocabulary shared by board tokens and the help page.
+  AB.STATUS = {
+    frozen: { icon: '❄', label: 'Frozen', color: '#a8e6ff' },
+    poison: { icon: '☠', label: 'Poison', color: '#8fe388' },
+    hexed:  { icon: '▼', label: 'Weakened', color: '#cdbfff' },
+    shield: { icon: '⬡', label: 'Aegis', color: '#a8e6ff' },
+    taunt:  { icon: '🛡', label: 'Taunt', color: '#ffd166' },
+    regen:  { icon: '✚', label: 'Regeneration', color: '#8fe388' }
   };
 
   // fx codes (engine.js): dmg, dmgAll, freezeAll, freezeDmg, chainBolt,

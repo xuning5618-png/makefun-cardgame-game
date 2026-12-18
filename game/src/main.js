@@ -12,7 +12,7 @@
 
   // ---------- persistence ----------
   var SAVE_KEY = 'aetherbound-duels-v1';
-  var save = { wins: 0, duels: 0, bestTier: 0, muted: false, lastDeck: 0 };
+  var save = { wins: 0, duels: 0, bestTier: 0, muted: false, lastDeck: 0, tutorialDone: false };
   try {
     var raw = localStorage.getItem(SAVE_KEY);
     if (raw) { var parsed = JSON.parse(raw); for (var k in save) if (parsed[k] !== undefined) save[k] = parsed[k]; }
@@ -31,7 +31,10 @@
   var mouse = { x: -99, y: -99 };
   var layout = { buttons: [], hand: [], boardP: [], boardE: [], cards: [] };
   var posCache = {};              // uid -> {x,y} for effects after death
-  var particles = [], floaters = [], ghosts = [], flashes = {};
+  var particles = [], floaters = [], ghosts = [], flashes = {}, rings = [];
+  var lunges = {};                // uid -> {fx,fy,tx,ty,t} attacker dash
+  var jitters = {};               // 'side:uid|hero' -> {t} hit shake
+  var tutPlayed = false, tutAttacked = false; // first-duel guide steps
   var banner = null;              // {text, sub, t, color}
   var hint = null;                // {text, t}
   var foeTimer = 0, resultTimer = -1, shake = 0;
@@ -93,6 +96,8 @@
     });
     targeting = null; selectedHand = -1; foeTimer = 0; resultTimer = -1;
     particles = []; floaters = []; ghosts = []; flashes = {}; posCache = {};
+    rings = []; lunges = {}; jitters = {};
+    if (run.tier === 1) { tutPlayed = false; tutAttacked = false; }
     screen = 'battle'; overlay = null;
     showBanner('Duel ' + run.tier, foe.name + ', ' + foe.title, AB.ELEMENTS[AB.DECKS[foe.deck].els[0]].glow);
     AB.Audio.play('turn');
@@ -121,17 +126,26 @@
     if (!uid) return side === 'p' ? HERO_P : HERO_E;
     return posCache[uid] || { x: 640, y: side === 'p' ? 448 : 268 };
   }
-  function burst(x, y, color, n, speed) {
+  var SHAPE_FOR_EL = { ember: 'ember', frost: 'shard', storm: 'spark', verdant: 'leaf', arcane: 'star' };
+  function burst(x, y, color, n, speed, shape) {
     for (var i = 0; i < n; i++) {
       var a = Math.random() * Math.PI * 2, v = (0.3 + Math.random() * 0.7) * (speed || 160);
       particles.push({
         x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40,
-        life: 0, max: 0.5 + Math.random() * 0.6, r: 2 + Math.random() * 3.5, color: color
+        life: 0, max: 0.5 + Math.random() * 0.6, r: 2 + Math.random() * 3.5,
+        color: color, shape: shape || 'ember',
+        rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 9
       });
     }
   }
-  function floater(x, y, text, color, size) {
-    floaters.push({ x: x + (Math.random() * 24 - 12), y: y, text: text, color: color, size: size || 26, t: 0 });
+  function ring(x, y, color, maxR, width) {
+    rings.push({ x: x, y: y, color: color, maxR: maxR || 70, width: width || 4, t: 0 });
+  }
+  function floater(x, y, text, color, size, big) {
+    floaters.push({
+      x: x + (Math.random() * 24 - 12), y: y, text: text, color: color,
+      size: size || 26, t: 0, big: !!big, max: big ? 1.3 : 1.0
+    });
   }
   var SOUND_FOR = {
     play: 'play', summon: 'summon', damage: 'hit', death: 'death', heal: 'heal',
@@ -143,40 +157,99 @@
     var played = {};
     ev.forEach(function (e) {
       var snd = SOUND_FOR[e.k];
-      if (snd && !played[snd]) { AB.Audio.play(snd); played[snd] = true; }
+      if (snd && !played[snd]) {
+        // Chain links and hit size feed pitch/weight in the synth.
+        var level = e.k === 'chain' ? e.amount : (e.k === 'damage' ? e.amount : (e.bonus || 0));
+        AB.Audio.play(snd, level); played[snd] = true;
+      }
       var el = e.el ? AB.ELEMENTS[e.el] : null;
+      var shape = e.el ? SHAPE_FOR_EL[e.el] : 'ember';
       var p = posOf(e.side, e.uid);
       switch (e.k) {
         case 'play': {
           var from = e.side === 'p' ? { x: 700, y: 700 } : { x: 640, y: 40 };
-          ghosts.push({ cardId: e.cardId, x: from.x, y: from.y, tx: 640, ty: e.side === 'p' ? 448 : 268, t: 0, back: e.side !== 'p' });
+          ghosts.push({ cardId: e.cardId, x: from.x, y: from.y, tx: 640, ty: e.side === 'p' ? 448 : 268, t: 0, back: e.side !== 'p', el: e.el });
           break;
         }
-        case 'summon': burst(p.x, p.y, el ? el.main : '#fff', 22, 190); break;
+        case 'summon':
+          burst(p.x, p.y, el ? el.main : '#fff', 24, 200, shape);
+          ring(p.x, p.y, el ? el.glow : '#fff', 78, 4);
+          if (e.bonus > 0) floater(p.x, p.y - 58, 'CHAIN +' + e.bonus + '/+' + e.bonus, el.glow, 30, true);
+          break;
         case 'damage': {
           flashes[(e.side) + ':' + (e.uid || 'hero')] = 1;
-          burst(p.x, p.y, el ? el.main : '#ff7a3c', 14, 210);
-          floater(p.x, p.y - 34, '-' + e.amount, e.absorbed >= e.amount ? '#cfe0ee' : '#ff6b5e', 30);
-          if (!e.uid && e.amount >= 4) shake = Math.min(9, e.amount);
+          jitters[(e.side) + ':' + (e.uid || 'hero')] = { t: 0 };
+          var bigHit = e.amount >= 6 || (e.bonus || 0) >= 2;
+          burst(p.x, p.y, el ? el.main : '#ff7a3c', bigHit ? 30 : 15, bigHit ? 300 : 215, shape);
+          if (bigHit) ring(p.x, p.y, el ? el.glow : '#ffd166', 86, 5);
+          if (e.bonus > 0) {
+            floater(p.x, p.y - 42, 'CHAIN -' + e.amount, el ? el.glow : '#ffd166', 40, true);
+          } else if (bigHit) {
+            floater(p.x, p.y - 42, '💥 -' + e.amount, '#ffd166', 42, true);
+          } else {
+            floater(p.x, p.y - 34, '-' + e.amount, e.absorbed >= e.amount ? '#cfe0ee' : '#ff6b5e', 31);
+          }
+          if (e.amount >= 4) shake = Math.max(shake, Math.min(10, 3 + e.amount * 0.8));
           break;
         }
-        case 'heal': floater(p.x, p.y - 34, '+' + e.amount, '#8fe388', 26); burst(p.x, p.y, '#5fd06a', 12, 110); break;
-        case 'armor': floater(p.x, p.y - 52, '🛡 +' + e.amount, '#cfe0ee', 22); break;
-        case 'death': burst(p.x, p.y, el ? el.glow : '#fff', 30, 240); floater(p.x, p.y - 20, '✦', '#ffe9a8', 30); break;
-        case 'freeze': floater(p.x, p.y - 44, '❄ Frozen', '#a8e6ff', 20); burst(p.x, p.y, '#a8e6ff', 12, 100); break;
-        case 'poison': floater(p.x, p.y - 44, '☠ Poison ' + e.amount, '#8fe388', 20); break;
-        case 'poisontick': floater(p.x, p.y - 44, '☠ -' + e.amount, '#8fe388', 20); break;
-        case 'chain':
-          showBanner('CHAIN x' + e.amount, AB.ELEMENTS[e.el].name + ' resonance +' + Math.min(3, e.amount - 1), el.glow);
-          burst(640, 372, el.main, 36, 300);
+        case 'heal':
+          floater(p.x, p.y - 38, '+' + e.amount, '#8fe388', 30, e.amount >= 5);
+          burst(p.x, p.y, '#5fd06a', 14, 90, 'plus');
+          ring(p.x, p.y, 'rgba(143,227,136,0.9)', 66, 4);
           break;
-        case 'shield': floater(p.x, p.y - 44, 'Aegis!', '#a8e6ff', 20); break;
-        case 'buff': floater(p.x, p.y - 44, '+' + e.amount + '/+' + e.amount, '#ffe9a8', 22); burst(p.x, p.y, '#f2c14e', 16, 140); break;
+        case 'armor':
+          floater(p.x, p.y - 52, '🛡 +' + e.amount, '#cfe0ee', 23);
+          ring(p.x, p.y, 'rgba(207,224,238,0.9)', 62, 4);
+          break;
+        case 'death':
+          burst(p.x, p.y, el ? el.glow : '#fff', 34, 250, shape);
+          ring(p.x, p.y, el ? el.main : '#fff', 92, 4);
+          if (e.cardId) ghosts.push({ dissolve: true, cardId: e.cardId, el: e.el, x: p.x, y: p.y, t: 0 });
+          floater(p.x, p.y - 24, '✦', '#ffe9a8', 32, true);
+          break;
+        case 'freeze':
+          floater(p.x, p.y - 48, '❄ Frozen', '#a8e6ff', 22, true);
+          burst(p.x, p.y, '#a8e6ff', 16, 130, 'shard');
+          ring(p.x, p.y, 'rgba(168,230,255,0.9)', 68, 4);
+          break;
+        case 'poison':
+          floater(p.x, p.y - 44, '☠ Poison ' + e.amount, '#8fe388', 21);
+          burst(p.x, p.y, '#5fd06a', 12, 100, 'leaf');
+          break;
+        case 'poisontick':
+          floater(p.x, p.y - 44, '☠ -' + e.amount, '#8fe388', 21);
+          jitters[(e.side) + ':' + (e.uid || 'hero')] = { t: 0 };
+          break;
+        case 'chain':
+          showBanner(el.icon + ' CHAIN x' + e.amount, AB.ELEMENTS[e.el].name + ' resonance +' + Math.min(3, e.amount - 1), el.glow);
+          burst(640, 372, el.main, 40, 320, shape);
+          ring(640, 372, el.glow, 190, 6);
+          ring(640, 372, el.main, 130, 4);
+          break;
+        case 'shield':
+          floater(p.x, p.y - 48, '⬡ Aegis!', '#a8e6ff', 23, true);
+          ring(p.x, p.y, 'rgba(168,230,255,0.95)', 74, 5);
+          burst(p.x, p.y, '#a8e6ff', 14, 160, 'shard');
+          break;
+        case 'buff':
+          floater(p.x, p.y - 48, '+' + e.amount + '/+' + e.amount, '#ffe9a8', 27, true);
+          burst(p.x, p.y, '#f2c14e', 18, 150, 'star');
+          ring(p.x, p.y, 'rgba(242,193,78,0.9)', 70, 4);
+          break;
         case 'hex': floater(p.x, p.y - 44, '-' + e.amount + ' Attack', '#cdbfff', 20); break;
         case 'energy': floater(HERO_P.x + 120, 560, '+' + e.amount + ' energy', '#a8e6ff', 20); break;
         case 'attack': {
           var tp = posOf(e.targetSide, e.targetUid);
-          ghosts.push({ line: true, x: p.x, y: p.y, tx: tp.x, ty: tp.y, t: 0, el: e.el });
+          // Attacker dashes a third of the way to its victim and back;
+          // a slash arc lands on the target. Neither blocks input.
+          if (e.uid) lunges[e.uid] = { fx: p.x, fy: p.y, tx: tp.x, ty: tp.y, t: 0 };
+          ghosts.push({ slash: true, x: tp.x, y: tp.y, t: 0, el: e.el, dir: e.side === 'p' ? -1 : 1 });
+          burst(tp.x, tp.y, el ? el.glow : '#fff', 10, 240, shape);
+          break;
+        }
+        case 'bolt': {
+          burst(p.x, p.y, '#e3c8ff', 16, 260, 'spark');
+          ring(p.x, p.y, 'rgba(183,140,255,0.9)', 64, 4);
           break;
         }
         case 'turn':
@@ -204,7 +277,7 @@
   function doPlayCard(idx, target) {
     var ev = [];
     if (E.playCard(battle, 'p', idx, target, ev)) {
-      targeting = null; selectedHand = -1;
+      targeting = null; selectedHand = -1; tutPlayed = true;
       processEvents(ev);
       return true;
     }
@@ -220,7 +293,7 @@
   }
   function doAttack(uid, target) {
     var ev = [];
-    if (E.attack(battle, 'p', uid, target, ev)) { targeting = null; processEvents(ev); return true; }
+    if (E.attack(battle, 'p', uid, target, ev)) { targeting = null; tutAttacked = true; processEvents(ev); return true; }
     AB.Audio.play('error');
     showHint('That creature cannot attack that target (Taunt?).');
     return false;
@@ -228,6 +301,7 @@
   function doEndTurn() {
     if (!battle || battle.phase !== 'play' || battle.turn !== 'p') return false;
     targeting = null; selectedHand = -1;
+    if (tutPlayed && tutAttacked && !save.tutorialDone) { save.tutorialDone = true; persist(); }
     var ev = [];
     E.endTurn(battle, ev);
     processEvents(ev);
@@ -278,6 +352,7 @@
         if (!save.muted) AB.Audio.play('click');
         break;
       case 'chooseDeck': startRun(data); break;
+      case 'closeTutorial': save.tutorialDone = true; persist(); break;
       case 'endTurn': doEndTurn(); break;
       case 'power': {
         if (!battle || battle.turn !== 'p') break;
@@ -444,6 +519,7 @@
   }
 
   function drawTitle(t) {
+    R.drawTitleAura(ctx, t);
     // Floating showcase cards
     var showcase = ['winter_wyrm', 'phoenix_herald', 'rune_golem'];
     showcase.forEach(function (id, i) {
@@ -455,7 +531,7 @@
       ctx.restore();
     });
     ctx.save();
-    ctx.shadowColor = 'rgba(183,140,255,0.8)'; ctx.shadowBlur = 34;
+    ctx.shadowColor = 'rgba(183,140,255,0.85)'; ctx.shadowBlur = 34 + 12 * Math.sin(t * 2.1);
     var titleGrad = R.grad(ctx, 0, 60, 0, 150, [[0, '#fff3cf'], [0.55, '#f2c14e'], [1, '#c07f1e']]);
     ctx.font = '800 84px ' + R.SERIF; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = titleGrad;
@@ -563,6 +639,24 @@
     });
   }
 
+  // Visual-only offset for dashes and hit shake; hit rects never move.
+  function fxOffset(side, uid) {
+    var ox = 0, oy = 0;
+    var lu = uid ? lunges[uid] : null;
+    if (lu) {
+      var k = Math.sin(Math.PI * Math.min(1, lu.t / 0.38));
+      ox += (lu.tx - lu.fx) * 0.30 * k;
+      oy += (lu.ty - lu.fy) * 0.30 * k - 14 * k;
+    }
+    var ji = jitters[side + ':' + (uid || 'hero')];
+    if (ji) {
+      var amp = 9 * Math.max(0, 1 - ji.t / 0.32);
+      ox += (Math.random() - 0.5) * 2 * amp;
+      oy += (Math.random() - 0.5) * 2 * amp;
+    }
+    return { x: ox, y: oy };
+  }
+
   function drawBattle(t) {
     var p = battle.sides.p, e = battle.sides.e;
     // Platforms
@@ -586,7 +680,8 @@
       ctx.restore();
     });
     // Heroes
-    R.drawHero(ctx, HERO_E.x, HERO_E.y, HERO_E.r, e, foeDef(), {
+    var heroEOff = fxOffset('e', null);
+    R.drawHero(ctx, HERO_E.x + heroEOff.x, HERO_E.y + heroEOff.y, HERO_E.r, e, foeDef(), {
       t: t, targetable: isTarget('e', null), flash: flashes['e:hero'] || 0
     });
     R.text(ctx, battle.foe.name, HERO_E.x, HERO_E.y + HERO_E.r + 16, 15, '#ffb8b0', 'center', R.SERIF, '700');
@@ -596,14 +691,16 @@
     layout.boardE = boardRow('e', 268);
     layout.boardP = boardRow('p', 448);
     layout.boardE.forEach(function (rect, i) {
-      R.drawCreature(ctx, rect.x, rect.y, rect.w, rect.h, e.board[i], {
+      var off = fxOffset('e', rect.uid);
+      R.drawCreature(ctx, rect.x + off.x, rect.y + off.y, rect.w, rect.h, e.board[i], {
         t: t, targetable: isTarget('e', rect.uid), flash: flashes['e:' + rect.uid] || 0
       });
     });
     layout.boardP.forEach(function (rect, i) {
       var c = p.board[i];
       var ready = battle.turn === 'p' && !c.sick && !c.frozen && !c.attacked && c.atk > 0;
-      R.drawCreature(ctx, rect.x, rect.y, rect.w, rect.h, c, {
+      var off2 = fxOffset('p', rect.uid);
+      R.drawCreature(ctx, rect.x + off2.x, rect.y + off2.y, rect.w, rect.h, c, {
         t: t, ready: ready, targetable: isTarget('p', rect.uid),
         selected: targeting && targeting.attackerUid === rect.uid,
         flash: flashes['p:' + rect.uid] || 0
@@ -619,39 +716,87 @@
       var to = focusT ? posOf(focusT.side, focusT.uid) : mouse;
       var useMouse = inRect(mouse.x, mouse.y, { x: 0, y: 0, w: W, h: 600 });
       var dest = useMouse && mouse.x > 0 ? mouse : to;
+      // Pulse ring on every legal target, not just the focused one
+      targeting.targets.forEach(function (tg) {
+        var tp2 = posOf(tg.side, tg.uid);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,93,93,' + (0.55 + 0.35 * Math.sin(t * 7)) + ')';
+        ctx.lineWidth = 2.6;
+        R.circle(ctx, tp2.x, tp2.y, (tg.uid ? 64 : 60) + 4 * Math.sin(t * 7)); ctx.stroke();
+        ctx.restore();
+      });
       ctx.save();
-      ctx.strokeStyle = '#ff8a8a'; ctx.lineWidth = 3.4; ctx.setLineDash([10, 8]);
-      ctx.lineDashOffset = -t * 40;
+      ctx.strokeStyle = '#ff8a8a'; ctx.lineWidth = 3.6; ctx.lineCap = 'round';
+      ctx.shadowColor = 'rgba(255,93,93,0.8)'; ctx.shadowBlur = 8;
+      ctx.setLineDash([11, 8]);
+      ctx.lineDashOffset = -t * 46;
+      var ctrlX = (from.x + dest.x) / 2, ctrlY = Math.min(from.y, dest.y) - 78;
       ctx.beginPath(); ctx.moveTo(from.x, from.y);
-      ctx.quadraticCurveTo((from.x + dest.x) / 2, Math.min(from.y, dest.y) - 70, dest.x, dest.y);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, dest.x, dest.y);
       ctx.stroke(); ctx.setLineDash([]);
+      // Arrowhead aligned to the curve tangent at the destination
+      var ang = Math.atan2(dest.y - ctrlY, dest.x - ctrlX);
       ctx.fillStyle = '#ff8a8a';
-      R.circle(ctx, dest.x, dest.y, 7 + 2 * Math.sin(t * 8)); ctx.fill();
+      ctx.save(); ctx.translate(dest.x, dest.y); ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(14, 0); ctx.lineTo(-8, -9); ctx.lineTo(-3, 0); ctx.lineTo(-8, 9);
+      ctx.closePath(); ctx.fill();
       ctx.restore();
-      R.drawPanel(ctx, 490, 344, 300, 36, 0.9);
-      R.text(ctx, targeting.kind === 'attack' ? 'Choose who to attack' : 'Choose a target', 640, 362, 16, '#ffd9d4', 'center', R.SANS, '700');
-      R.text(ctx, 'Esc / click elsewhere to cancel', 640, 392, 12.5, '#a9a3d6');
+      R.circle(ctx, dest.x, dest.y, 6 + 2 * Math.sin(t * 8)); ctx.fill();
+      R.circle(ctx, from.x, from.y, 6); ctx.fill();
+      ctx.restore();
+      R.drawPanel(ctx, 470, 342, 340, 34, 0.92);
+      R.text(ctx, (targeting.kind === 'attack' ? 'Choose who to attack' : 'Choose a target') + '  ·  Esc cancels',
+        640, 360, 15.5, '#ffd9d4', 'center', R.SANS, '700');
     }
     // Log
     R.drawPanel(ctx, 14, 196, 204, 196, 0.72);
     R.text(ctx, 'DUEL LOG', 116, 214, 12, '#7d78a8', 'center', R.SANS, '800');
-    battle.log.slice(-7).forEach(function (line, i) {
+    var logY = 236;
+    var logLines = battle.log.slice(-7);
+    logLines.forEach(function (line, i) {
       ctx.font = '11.5px ' + R.SANS;
-      var lines = R.wrap(ctx, line, 186).slice(0, 2);
-      lines.forEach(function (l2, li) {
-        R.text(ctx, l2, 24, 238 + i * 21 + li * 13, 11.5, i === Math.min(6, battle.log.length - 1) ? '#e8ecff' : '#a9a3d6', 'left');
+      R.wrap(ctx, line, 186).slice(0, 2).forEach(function (l2) {
+        if (logY < 384) {
+          R.text(ctx, l2, 24, logY, 11.5, i === logLines.length - 1 ? '#e8ecff' : '#a9a3d6', 'left');
+        }
+        logY += 14;
       });
+      logY += 5;
     });
-    // Chain meter
+    // Chain meter: element icon + colour follow the live chain, the
+    // whole panel pulses harder the longer the chain runs.
     var chainEl = battle.chainEl ? AB.ELEMENTS[battle.chainEl] : null;
-    R.drawPanel(ctx, 14, 408, 204, 84, 0.82);
-    if (battle.chain >= 1 && chainEl) {
-      R.text(ctx, '🔥 CHAIN x' + battle.chain, 116, 434, 20, chainEl.glow, 'center', R.SANS, '800');
-      R.text(ctx, 'Next ' + chainEl.name + ' card: +' + Math.min(3, battle.chain), 116, 462, 13.5, '#e8ecff');
+    ctx.save();
+    if (battle.chain >= 2 && chainEl) {
+      ctx.shadowColor = chainEl.main;
+      ctx.shadowBlur = 16 + 10 * Math.sin(t * (4 + battle.chain));
+    }
+    R.drawPanel(ctx, 14, 408, 204, 84, 0.88);
+    ctx.restore();
+    if (chainEl && battle.chain >= 1) {
+      ctx.save();
+      ctx.strokeStyle = chainEl.main; ctx.lineWidth = battle.chain >= 2 ? 2.8 : 1.8;
+      R.rr(ctx, 14, 408, 204, 84, 16); ctx.stroke();
+      ctx.restore();
+      var pulse = battle.chain >= 2 ? 1 + 0.10 * Math.sin(t * (5 + battle.chain)) : 1;
+      R.text(ctx, chainEl.icon, 52, 440, 34 * pulse, chainEl.glow);
+      R.text(ctx, 'CHAIN x' + battle.chain, 140, 432, 23 * pulse, chainEl.glow, 'center', R.SANS, '800');
+      // Link pips: one lit dot per card in the chain
+      for (var lp = 0; lp < 5; lp++) {
+        ctx.fillStyle = lp < battle.chain ? chainEl.main : 'rgba(140,150,200,0.35)';
+        R.circle(ctx, 96 + lp * 22, 456, lp < battle.chain ? 6.5 : 4.5); ctx.fill();
+      }
+      R.text(ctx, 'Next ' + chainEl.name + ' card: +' + Math.min(3, battle.chain) + ' power',
+        116, 478, 13, '#e8ecff', 'center', R.SANS, '700');
     } else {
-      R.text(ctx, 'CHAIN', 116, 434, 17, '#a9a3d6', 'center', R.SANS, '800');
-      R.text(ctx, 'Play 2+ cards of one element', 116, 458, 12.5, '#cdbfff');
-      R.text(ctx, 'in a turn to amplify them', 116, 476, 12.5, '#cdbfff');
+      R.text(ctx, 'ELEMENTAL CHAIN', 116, 428, 15, '#a9a3d6', 'center', R.SANS, '800');
+      ['ember', 'frost', 'storm', 'verdant', 'arcane'].forEach(function (elId, idx) {
+        ctx.globalAlpha = 0.55 + 0.3 * Math.sin(t * 2.4 + idx * 1.3);
+        R.text(ctx, AB.ELEMENTS[elId].icon, 52 + idx * 32, 452, 19, AB.ELEMENTS[elId].glow);
+      });
+      ctx.globalAlpha = 1;
+      R.text(ctx, 'Same element twice = amplified', 116, 478, 12.5, '#cdbfff');
     }
     // Decks / discards
     drawPile(1196, 150, e.deck.length, 'Foe deck');
@@ -659,7 +804,8 @@
     R.text(ctx, 'Discard ' + p.discard.length, 1227, 566, 12.5, '#a9a3d6');
     R.text(ctx, 'Foe discard ' + e.discard.length, 1227, 286, 12.5, '#a9a3d6');
     // Player hero + power + energy
-    R.drawHero(ctx, HERO_P.x, HERO_P.y, HERO_P.r, p, deckDef(), {
+    var heroPOff = fxOffset('p', null);
+    R.drawHero(ctx, HERO_P.x + heroPOff.x, HERO_P.y + heroPOff.y, HERO_P.r, p, deckDef(), {
       t: t, targetable: isTarget('p', null), flash: flashes['p:hero'] || 0
     });
     R.text(ctx, deckDef().hero + ', ' + deckDef().title, HERO_P.x, HERO_P.y + HERO_P.r + 18, 14.5, '#ffe9a8', 'center', R.SERIF, '700');
@@ -674,7 +820,37 @@
     R.text(ctx, 'Space', 1155, 672, 12, '#7d78a8');
     // Hand
     drawHand(t);
+    drawTutorial(t);
     topBar(true);
+  }
+  // First-duel guide strip: three steps, current one lit, closable.
+  function drawTutorial(t) {
+    if (save.tutorialDone || !run || run.tier !== 1 || battle.phase !== 'play') return;
+    var step = !tutPlayed ? 0 : (!tutAttacked ? 1 : 2);
+    var x = 806, y = 10, w = 308, h = 44;
+    ctx.save();
+    ctx.fillStyle = 'rgba(16,13,42,0.92)';
+    R.rr(ctx, x, y, w, h, 22); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,209,102,0.75)'; ctx.lineWidth = 1.8; ctx.stroke();
+    var labels = ['1 Play glowing card', '2 Attack', '3 End turn'];
+    var cx = x + 16;
+    labels.forEach(function (label, idx) {
+      var done = idx < step, current = idx === step;
+      var shown = (done ? '✓ ' : '') + label;
+      ctx.font = (current ? '800 ' : '600 ') + '12.5px ' + R.SANS;
+      var tw = ctx.measureText(shown).width;
+      if (current) {
+        ctx.fillStyle = 'rgba(255,209,102,' + (0.20 + 0.10 * Math.sin(t * 5)) + ')';
+        R.rr(ctx, cx - 5, y + 10, tw + 10, 24, 12); ctx.fill();
+      }
+      R.text(ctx, shown, cx, y + h / 2 + 1, 12.5,
+        done ? '#8fe388' : (current ? '#ffd166' : '#a9a3d6'), 'left', R.SANS, current ? '800' : '600');
+      cx += tw + 13;
+      if (idx < 2) { R.text(ctx, '›', cx - 10, y + h / 2, 15, '#7d78a8'); }
+    });
+    R.text(ctx, '✕', x + w - 18, y + h / 2 + 1, 15, '#cdbfff', 'center', R.SANS, '800');
+    ctx.restore();
+    layout.buttons.push({ id: 'closeTutorial', x: x + w - 36, y: y, w: 36, h: h, overlay: !!overlay });
   }
   function drawPile(x, y, count, label) {
     R.drawCardBack(ctx, x, y, 62, 88, tGlobal);
@@ -733,7 +909,9 @@
       var r = rects[i3], id = p.hand[i3], card = AB.CARDS[id];
       var playable = battle.turn === 'p' && E.canPlay(battle, 'p', i3);
       var chainMatch = playable && battle.chain >= 1 && battle.chainEl === card.el;
-      var lift = i3 === hoverIdx ? 52 : (i3 === selectedHand ? 26 : 0);
+      // Playable cards hover and bob; chain matches bob higher still.
+      var bobLift = playable ? (chainMatch ? 16 : 9) + 3.5 * Math.sin(t * 4.2 + i3 * 0.9) : 0;
+      var lift = i3 === hoverIdx ? 52 : (i3 === selectedHand ? 26 : bobLift);
       var scale = i3 === hoverIdx ? 1.14 : 1;
       ctx.save();
       ctx.translate(r.x + w / 2, r.y + h / 2 - lift);
@@ -745,6 +923,10 @@
         selected: i3 === selectedHand
       });
       ctx.restore();
+      if (playable && i3 !== hoverIdx && !chainMatch) {
+        R.text(ctx, '▼', r.x + w / 2, r.y - lift - 13 + 3 * Math.sin(t * 5 + i3),
+          15, '#ffd166', 'center', R.SANS, '800');
+      }
       layout.hand.push({ idx: i3, x: r.x, y: r.y - lift, w: w, h: h });
     });
     // layout.hand must be indexable by draw order for reverse hit-testing;
@@ -796,41 +978,136 @@
   }
 
   function drawFx(dt) {
-    // Ghosts: flying cards and attack streaks.
+    // Dash / hit-shake clocks (visual only, never gate input)
+    Object.keys(lunges).forEach(function (uid) {
+      lunges[uid].t += dt;
+      if (lunges[uid].t > 0.38) delete lunges[uid];
+    });
+    Object.keys(jitters).forEach(function (key) {
+      jitters[key].t += dt;
+      if (jitters[key].t > 0.32) delete jitters[key];
+    });
+    // Expanding impact rings
+    rings = rings.filter(function (r) {
+      r.t += dt * 2.6;
+      if (r.t >= 1) return false;
+      ctx.save();
+      ctx.globalAlpha = (1 - r.t) * 0.9;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = Math.max(1, r.width * (1 - r.t * 0.6));
+      R.circle(ctx, r.x, r.y, 12 + (r.maxR - 12) * (1 - Math.pow(1 - r.t, 2))); ctx.stroke();
+      ctx.restore();
+      return true;
+    });
+    // Ghosts: flying cards, slash arcs, dissolving spirits.
     ghosts = ghosts.filter(function (g) {
+      if (g.slash) {
+        g.t += dt * 3.4;
+        if (g.t >= 1) return false;
+        var elc = g.el ? AB.ELEMENTS[g.el] : null;
+        ctx.save();
+        ctx.translate(g.x, g.y);
+        ctx.globalAlpha = 1 - g.t;
+        ctx.strokeStyle = elc ? elc.glow : '#ffffff';
+        ctx.lineCap = 'round';
+        for (var si2 = 0; si2 < 3; si2++) {
+          ctx.lineWidth = 7 - si2 * 2;
+          ctx.beginPath();
+          var a0 = -2.2 + g.t * 2.6 + si2 * 0.22;
+          ctx.arc(0, 0, 52 - si2 * 9, a0, a0 + 1.15);
+          ctx.stroke();
+        }
+        ctx.restore();
+        return true;
+      }
+      if (g.dissolve) {
+        g.t += dt * 1.5;
+        if (g.t >= 1) return false;
+        var card = AB.CARDS[g.cardId];
+        ctx.save();
+        ctx.globalAlpha = (1 - g.t) * 0.9;
+        R.drawSpirit(ctx, g.x, g.y - g.t * 46, 46 * (1 + g.t * 0.25), card.art, card.el, tGlobal, card.rarity);
+        ctx.restore();
+        if (Math.random() < 0.75) {
+          burst(g.x + (Math.random() - 0.5) * 60, g.y - g.t * 40,
+            AB.ELEMENTS[card.el].glow, 2, 55, SHAPE_FOR_EL[card.el]);
+        }
+        return true;
+      }
       g.t += dt * 2.4;
       var k = Math.min(1, g.t), ease = 1 - Math.pow(1 - k, 3);
       var x = g.x + (g.tx - g.x) * ease, y = g.y + (g.ty - g.y) * ease - Math.sin(k * Math.PI) * 60;
+      // Element trail behind the flying card
+      if (g.el && Math.random() < 0.85) {
+        burst(x, y + 40, AB.ELEMENTS[g.el].main, 2, 46, SHAPE_FOR_EL[g.el]);
+      }
       ctx.save();
-      ctx.globalAlpha = 1 - k * 0.35;
-      if (g.line) {
-        ctx.strokeStyle = g.el ? AB.ELEMENTS[g.el].glow : '#fff';
-        ctx.lineWidth = 4; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(g.x, g.y); ctx.lineTo(x, y); ctx.stroke();
-        burst(x, y, g.el ? AB.ELEMENTS[g.el].main : '#fff', 1, 60);
-      } else if (g.back) R.drawCardBack(ctx, x - 31, y - 44, 62, 88, tGlobal);
-      else R.drawCard(ctx, x - 52, y - 73, 104, 146, g.cardId, { t: tGlobal });
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(k * Math.PI) * (g.back ? 0.16 : -0.13));
+      var gs = 0.82 + 0.30 * Math.sin(k * Math.PI);
+      ctx.scale(gs, gs);
+      ctx.globalAlpha = 1 - k * 0.30;
+      if (g.back) R.drawCardBack(ctx, -31, -44, 62, 88, tGlobal);
+      else R.drawCard(ctx, -52, -73, 104, 146, g.cardId, { t: tGlobal, playable: true });
       ctx.restore();
+      if (g.t >= 1 && g.el) ring(g.tx, g.ty, AB.ELEMENTS[g.el].glow, 84, 4);
       return g.t < 1;
     });
     particles = particles.filter(function (pt) {
       pt.life += dt;
-      pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 190 * dt; pt.vx *= 0.985;
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt;
+      pt.vy += (pt.shape === 'plus' || pt.shape === 'leaf' ? -60 : 190) * dt;
+      pt.vx *= 0.985; pt.rot += pt.vr * dt;
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.max);
       ctx.fillStyle = pt.color;
-      R.circle(ctx, pt.x, pt.y, pt.r); ctx.fill();
+      ctx.strokeStyle = pt.color;
+      ctx.translate(pt.x, pt.y);
+      if (pt.shape === 'spark') { // electric streak along velocity
+        ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+        var vl = Math.max(1, Math.hypot(pt.vx, pt.vy));
+        ctx.beginPath(); ctx.moveTo(0, 0);
+        ctx.lineTo(-pt.vx / vl * pt.r * 4.2, -pt.vy / vl * pt.r * 4.2); ctx.stroke();
+      } else if (pt.shape === 'shard') { // ice splinter
+        ctx.rotate(pt.rot);
+        ctx.beginPath();
+        ctx.moveTo(0, -pt.r * 2.1); ctx.lineTo(pt.r * 0.8, pt.r * 1.4); ctx.lineTo(-pt.r * 0.8, pt.r * 1.4);
+        ctx.closePath(); ctx.fill();
+      } else if (pt.shape === 'leaf') {
+        ctx.rotate(pt.rot);
+        ctx.beginPath(); ctx.ellipse(0, 0, pt.r * 0.75, pt.r * 1.6, 0, 0, Math.PI * 2); ctx.fill();
+      } else if (pt.shape === 'star') {
+        R.text(ctx, '✦', 0, 0, pt.r * 3.4, pt.color);
+      } else if (pt.shape === 'plus') { // healing motes rise
+        R.text(ctx, '+', 0, 0, pt.r * 4.4, pt.color, 'center', R.SANS, '800');
+      } else { // ember with a hot core
+        ctx.shadowColor = pt.color; ctx.shadowBlur = 9;
+        R.circle(ctx, 0, 0, pt.r); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        R.circle(ctx, 0, 0, pt.r * 0.42); ctx.fill();
+      }
       ctx.restore();
       return pt.life < pt.max;
     });
     floaters = floaters.filter(function (f) {
-      f.t += dt; f.y -= dt * 52;
+      f.t += dt; f.y -= dt * (f.big ? 40 : 52);
+      if (f.t >= f.max) return false;
+      // Pop-in scale, then settle; big (crit/chain) numbers punch harder
+      var pop = f.t < 0.14 ? 0.6 + (f.t / 0.14) * (f.big ? 0.62 : 0.48)
+        : 1 + Math.max(0, 0.22 - (f.t - 0.14)) * (f.big ? 0.9 : 0.4);
       ctx.save();
-      ctx.globalAlpha = Math.max(0, 1 - Math.max(0, f.t - 0.55) / 0.45);
-      ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 6;
-      R.text(ctx, f.text, f.x, f.y, f.size, f.color, 'center', R.SANS, '800');
+      ctx.globalAlpha = Math.max(0, 1 - Math.max(0, f.t - f.max * 0.58) / (f.max * 0.42));
+      ctx.font = '800 ' + (f.size * pop) + 'px ' + R.SANS;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = f.big ? 7 : 5;
+      ctx.strokeStyle = 'rgba(10,6,26,0.88)';
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.shadowColor = f.big ? f.color : 'rgba(0,0,0,0.8)';
+      ctx.shadowBlur = f.big ? 16 : 6;
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
       ctx.restore();
-      return f.t < 1;
+      return true;
     });
     Object.keys(flashes).forEach(function (key) {
       flashes[key] -= dt * 3.2;
@@ -929,15 +1206,22 @@
     var ev = [];
     battle.sides.p.hand = ['pyre_golem', 'cinder_wolf', 'ember_imp'];
     battle.sides.p.energy = 9;
-    E.playCard(battle, 'p', 0, null, ev);
-    E.playCard(battle, 'p', 0, null, ev);
+    E.playCard(battle, 'p', 0, null, ev); // Pyre Golem (Taunt)
+    E.playCard(battle, 'p', 0, null, ev); // Cinder Wolf
     E.endTurn(battle, ev);
-    battle.sides.e.hand = ['glacier_knight', 'frost_sprite', 'arcane_adept'];
+    battle.sides.e.hand = ['glacier_knight', 'frost_sprite', 'arcane_adept', 'toxic_bloom'];
     battle.sides.e.energy = 9;
     E.playCard(battle, 'e', 0, null, ev);
     E.playCard(battle, 'e', 0, null, ev);
     E.playCard(battle, 'e', 0, null, ev);
-    E.endTurn(battle, ev);
+    // Real status plays: poison the golem, then (next turn) freeze the
+    // knight and poison the sprite, so badges/shells show true state.
+    E.playCard(battle, 'e', 0, { side: 'p', uid: battle.sides.p.board[0].uid }, ev);
+    E.endTurn(battle, ev); // poison ticks on the golem here
+    battle.sides.p.hand = ['frost_shard', 'toxic_bloom'];
+    battle.sides.p.energy = 9;
+    E.playCard(battle, 'p', 0, { side: 'e', uid: battle.sides.e.board[0].uid }, ev);
+    E.playCard(battle, 'p', 0, { side: 'e', uid: battle.sides.e.board[1].uid }, ev);
     battle.sides.p.hand = ['ember_imp', 'cinder_lance', 'flame_wave', 'chain_lightning', 'surge'];
     battle.sides.p.energy = 6; battle.sides.p.maxEnergy = 6;
     battle.sides.p.hero.armor = 4;
@@ -945,7 +1229,11 @@
     battle.chainEl = 'ember'; battle.chain = 2; battle.cardsThisTurn = 2;
     battle.log.push('Elemental Chain x2 (+1)!');
     processEvents(ev);
-    ghosts = []; banner = null; floaters = [];
+    ghosts = []; banner = null; floaters = []; particles = []; rings = [];
+    // Mid-attack tableau: ready wolf selected, legal targets lit.
+    var wolf = battle.sides.p.board[1];
+    if (wolf) beginTargeting('attack', { attackerUid: wolf.uid }, E.validAttackTargets(battle, 'p'));
+    mouse = { x: HERO_E.x, y: HERO_E.y }; // aim the targeting arrow at the foe hero
     return E.summary(battle);
   }
   window.__game = {

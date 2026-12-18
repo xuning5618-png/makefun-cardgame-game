@@ -113,20 +113,20 @@
     checkWinner(state, ev);
   }
 
-  function damageHero(state, side, amount, ev, el) {
+  function damageHero(state, side, amount, ev, el, bonus) {
     if (amount <= 0) return;
     var h = state.sides[side].hero;
     var absorbed = Math.min(h.armor, amount);
     h.armor -= absorbed;
     h.hp -= (amount - absorbed);
-    ev.push({ k: 'damage', side: side, uid: null, amount: amount, absorbed: absorbed, el: el || 'ember' });
+    ev.push({ k: 'damage', side: side, uid: null, amount: amount, absorbed: absorbed, el: el || 'ember', bonus: bonus || 0 });
   }
 
   // target: {side, uid} with uid null = hero. opts: {venom, el}
   function damageTarget(state, target, amount, ev, opts) {
     opts = opts || {};
     if (amount <= 0 || state.phase === 'over') return;
-    if (!target.uid) { damageHero(state, target.side, amount, ev, opts.el); return; }
+    if (!target.uid) { damageHero(state, target.side, amount, ev, opts.el, opts.bonus); return; }
     var c = creatureByUid(state, target.side, target.uid);
     if (!c) return;
     if (c.shieldUp) {
@@ -136,7 +136,7 @@
       return;
     }
     c.hp -= amount;
-    ev.push({ k: 'damage', side: target.side, uid: c.uid, amount: amount, el: opts.el || cardOf(c.id).el });
+    ev.push({ k: 'damage', side: target.side, uid: c.uid, amount: amount, el: opts.el || cardOf(c.id).el, bonus: opts.bonus || 0 });
     if (opts.venom && c.hp > 0) {
       c.hp = 0;
       ev.push({ k: 'venom', side: target.side, uid: c.uid });
@@ -176,10 +176,10 @@
     var foe = other(side), s = state.sides[side], fs = state.sides[foe];
     switch (fx) {
       case 'dmg':
-        damageTarget(state, target, n + bonus, ev, { el: el }); break;
+        damageTarget(state, target, n + bonus, ev, { el: el, bonus: bonus }); break;
       case 'dmgAll':
         fs.board.slice().forEach(function (c) {
-          damageTarget(state, { side: foe, uid: c.uid }, n + bonus, ev, { el: el });
+          damageTarget(state, { side: foe, uid: c.uid }, n + bonus, ev, { el: el, bonus: bonus });
         }); break;
       case 'dmgAll2':
         fs.board.slice().forEach(function (c) {
@@ -187,11 +187,11 @@
         }); break;
       case 'meteor':
         fs.board.slice().forEach(function (c) {
-          damageTarget(state, { side: foe, uid: c.uid }, n + bonus, ev, { el: el });
+          damageTarget(state, { side: foe, uid: c.uid }, n + bonus, ev, { el: el, bonus: bonus });
         });
-        damageHero(state, foe, n + bonus, ev, el); break;
+        damageHero(state, foe, n + bonus, ev, el, bonus); break;
       case 'chainBolt': {
-        damageTarget(state, target, n + bonus, ev, { el: el });
+        damageTarget(state, target, n + bonus, ev, { el: el, bonus: bonus });
         sweepDeaths(state, ev);
         var used = [target.uid || 'hero'], amounts = [2, 1];
         for (var i = 0; i < amounts.length; i++) {
@@ -202,13 +202,13 @@
           var t = pick(pool);
           used.push(t.uid || 'hero');
           ev.push({ k: 'bolt', side: t.side, uid: t.uid, el: 'storm' });
-          damageTarget(state, t, amounts[i] + (bonus > 0 ? 1 : 0), ev, { el: el });
+          damageTarget(state, t, amounts[i] + (bonus > 0 ? 1 : 0), ev, { el: el, bonus: bonus > 0 ? 1 : 0 });
           sweepDeaths(state, ev);
         }
         break;
       }
       case 'freezeDmg':
-        damageTarget(state, target, n + bonus, ev, { el: el });
+        damageTarget(state, target, n + bonus, ev, { el: el, bonus: bonus });
         if (target.uid) freezeCreature(state, target.side, creatureByUid(state, target.side, target.uid), ev);
         break;
       case 'freezeAll':
@@ -249,6 +249,7 @@
         var hc = creatureByUid(state, target.side, target.uid);
         if (hc) {
           hc.atk = Math.max(0, hc.atk - n - bonus);
+          hc.hexed = (hc.hexed || 0) + n + bonus; // badge only; atk already applied
           ev.push({ k: 'hex', side: target.side, uid: hc.uid, amount: n + bonus, el: 'arcane' });
           log(state, cardOf(hc.id).name + ' is weakened.');
         }
@@ -323,11 +324,11 @@
       var c = {
         uid: uidSeq++, id: id,
         atk: card.atk + bonus, hp: card.hp + bonus, maxHp: card.hp + bonus,
-        kw: kw, sick: !kw.charge, frozen: 0, poison: 0,
+        kw: kw, sick: !kw.charge, frozen: 0, poison: 0, hexed: 0,
         shieldUp: !!kw.shield, attacked: false
       };
       s.board.push(c);
-      ev.push({ k: 'summon', side: side, uid: c.uid, cardId: id, el: card.el });
+      ev.push({ k: 'summon', side: side, uid: c.uid, cardId: id, el: card.el, bonus: bonus });
       if (card.cry) applyFx(state, side, card.cry, 0, 0, null, 0, card.el, ev);
     } else {
       applyFx(state, side, card.fx, card.n, card.m, target, bonus, card.el, ev);
@@ -590,7 +591,7 @@
           energy: s.energy, maxEnergy: s.maxEnergy,
           hand: s.hand.slice(), deck: s.deck.length, discard: s.discard.length,
           board: s.board.map(function (c) {
-            return { uid: c.uid, id: c.id, atk: c.atk, hp: c.hp, frozen: c.frozen, poison: c.poison, sick: c.sick };
+            return { uid: c.uid, id: c.id, atk: c.atk, hp: c.hp, frozen: c.frozen, poison: c.poison, hexed: c.hexed || 0, shieldUp: !!c.shieldUp, sick: c.sick };
           })
         };
       }
